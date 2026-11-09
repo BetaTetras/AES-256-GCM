@@ -1,5 +1,6 @@
 #ifndef AES_H
 #define AES_H
+#define VERSION_AES 8
 
 #include <stdint.h>
 #include <stddef.h>
