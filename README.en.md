@@ -40,7 +40,7 @@ A single call encrypts a file in place, or an in-memory buffer, with a password;
 
 - **AES-256** compliant with FIPS-197 (14 rounds, key expansion into 60 words).
 - **AES-256-GCM authenticated encryption** compliant with NIST SP 800-38D: counter-mode (CTR) encryption and a 16-byte authentication tag. The encrypted data can be read by any other GCM implementation (see [Compatibility](#compatibility)).
-- **PBKDF2-HMAC-SHA256 key derivation** with **600,000 iterations** (OWASP recommendation): the 32-byte key is derived from the password and a random salt. The iteration count is **stored in the file**: it can be increased in a future version without making existing files unreadable.
+- **PBKDF2-HMAC-SHA256 key derivation** with **600,000 iterations** by default (OWASP recommendation), adjustable per call: the 32-byte key is derived from the password and a random salt. The iteration count is **stored in the file**: changing it does not make existing files unreadable.
 - **Wrong password recognised**: a key fingerprint (HMAC-SHA256) stored in the header tells a wrong password (code `14`) apart from modified data (code `2`). The wrong password is refused right after PBKDF2, without reading the data: ≈ 1.4 s, whatever the file size.
 - **Random salt and nonce** drawn from the system's random generator (`/dev/urandom`, or `BCryptGenRandom` on Windows) for every encryption: encrypting the same data twice with the same password gives two different results.
 - **File or in-memory encryption**: `AES_GCM_Encrypt` / `AES_GCM_Decrypt` work on a buffer, without writing anything to disk, and produce exactly the same format as an encrypted file.
@@ -82,14 +82,17 @@ The code fits in a single source file, `AES.c`. The header `AES.h` contains the 
 #define AES_ERR_REMPLACEMENT 13   /* rename/MoveFileExA failed */
 #define AES_ERR_MDP          14   /* wrong password (or salt, iterations or fingerprint modified in the header) */
 
-/* File encryption (main API) */
-int AES_GCM_Encrypt_File(char* path, char* password);
+/* File encryption (main API)
+ * PBKDF2Tours: number of PBKDF2 iterations. 0 or negative = default value (600,000).
+ * It is written to the header: Decrypt reads it back, no need to pass it again. */
+int AES_GCM_Encrypt_File(char* path, char* password, int PBKDF2Tours);
 int AES_GCM_Decrypt_File(char* path, char* password);
 
 /* In-memory encryption (same format as encrypted files)
  * *dest must be NULL: the function allocates it, the caller frees it with free.
- * Decrypt adds a '\0' after the text (not counted in *size_dest). */
-int AES_GCM_Encrypt(uint8_t** dest, size_t* size_dest, uint8_t* src, size_t size_src, char* password);
+ * Decrypt adds a '\0' after the text (not counted in *size_dest).
+ * PBKDF2Tours: same as for AES_GCM_Encrypt_File. */
+int AES_GCM_Encrypt(uint8_t** dest, size_t* size_dest, uint8_t* src, size_t size_src, char* password, int PBKDF2Tours);
 int AES_GCM_Decrypt(uint8_t** dest, size_t* size_dest, uint8_t* src, size_t size_src, char* password);
 
 /* Primitives */
@@ -118,7 +121,7 @@ int main(int argc, char *argv[]) {
 
     int r;
     if (strcmp(argv[1], "encrypt") == 0) {
-        r = AES_GCM_Encrypt_File(argv[2], argv[3]);
+        r = AES_GCM_Encrypt_File(argv[2], argv[3], 0);   /* 0 = 600,000 iterations (default) */
     } else {
         r = AES_GCM_Decrypt_File(argv[2], argv[3]);
     }
@@ -168,7 +171,7 @@ The differences between systems are isolated in `#ifdef _WIN32` blocks of `AES.c
 ### File encryption (main API)
 
 ```c
-int AES_GCM_Encrypt_File(char* path, char* password);
+int AES_GCM_Encrypt_File(char* path, char* password, int PBKDF2Tours);
 int AES_GCM_Decrypt_File(char* path, char* password);
 ```
 
@@ -176,6 +179,7 @@ int AES_GCM_Decrypt_File(char* path, char* password);
 |------------|-------------|
 | `path`     | Path of the file. It is **replaced** by its encrypted (or decrypted) version. |
 | `password` | Password, a C string terminated by `\0`. |
+| `PBKDF2Tours` | Encryption only: number of PBKDF2 iterations (`tours` = rounds). `0` or a negative number gives the default value, 600,000. A smaller value is faster, but makes the password easier to guess. Decryption reads this number from the header. |
 
 Return: `0` on success, otherwise an error code (see [Return codes](#return-codes)). On error, the original file is intact and no `.tmp` is left behind.
 
@@ -184,7 +188,7 @@ Decryption takes two passes: the first computes and checks the tag without writi
 ### In-memory encryption
 
 ```c
-int AES_GCM_Encrypt(uint8_t** dest, size_t* size_dest, uint8_t* src, size_t size_src, char* password);
+int AES_GCM_Encrypt(uint8_t** dest, size_t* size_dest, uint8_t* src, size_t size_src, char* password, int PBKDF2Tours);
 int AES_GCM_Decrypt(uint8_t** dest, size_t* size_dest, uint8_t* src, size_t size_src, char* password);
 ```
 
@@ -194,6 +198,7 @@ int AES_GCM_Decrypt(uint8_t** dest, size_t* size_dest, uint8_t* src, size_t size
 | `size_dest` | Receives the size of the result: `size_src + 81` for `AES_GCM_Encrypt`, `size_src - 81` for `AES_GCM_Decrypt`. |
 | `src`, `size_src` | Input data: the plaintext (`AES_GCM_Encrypt`) or the encrypted data (`AES_GCM_Decrypt`). |
 | `password` | Password, a C string terminated by `\0`. |
+| `PBKDF2Tours` | Encryption only: number of PBKDF2 iterations (`tours` = rounds). `0` or a negative number gives the default value, 600,000. A smaller value is faster, but makes the password easier to guess. Decryption reads this number from the header. |
 
 Return: `0` on success, otherwise an error code (see [Return codes](#return-codes)). On error, `*dest` stays `NULL`.
 
@@ -206,7 +211,7 @@ const char* json = "{\"site\":\"example\",\"pwd\":\"secret\"}";
 uint8_t* cipher = NULL;  size_t cipher_size = 0;
 uint8_t* plain  = NULL;  size_t plain_size  = 0;
 
-if (AES_GCM_Encrypt(&cipher, &cipher_size, (uint8_t*)json, strlen(json), "my password") != 0) {
+if (AES_GCM_Encrypt(&cipher, &cipher_size, (uint8_t*)json, strlen(json), "my password", 0) != 0) {
     puts("Encryption error");
     return 1;
 }
@@ -312,11 +317,11 @@ The format is the same for a file and for an in-memory buffer. For original data
 | `65` – `64+N`    | N  | Ciphertext (same size as the original) |
 | `65+N` – `80+N`  | 16 | Authentication tag |
 
-Encryption writes the value of `PBKDF2_TOURS`; decryption uses the iteration count read from the file. Increasing `PBKDF2_TOURS` in a future version will therefore not make already-encrypted files unreadable.
+Encryption writes the iteration count received in `PBKDF2Tours`, or `PBKDF2_DEFAULT_TOURS` (600,000) if this parameter is `0` or negative; decryption uses the count read from the file. Changing this value therefore does not make already-encrypted files unreadable.
 
 The header is not part of the tag, but it cannot be modified without being detected: another version is refused (code `3`); another iteration count or another salt gives another key, hence another fingerprint (code `14`), just like a modified fingerprint; another nonce changes the tag mask (code `2`).
 
-**The fingerprint does not help guess the password.** Testing a password still requires going through PBKDF2 and its 600,000 iterations, exactly as with the tag. It reveals nothing about the key either, since HMAC is one-way. It only allows a wrong password to be refused without reading the data.
+**The fingerprint does not help guess the password.** Testing a password still requires going through PBKDF2 and all its iterations, exactly as with the tag. It reveals nothing about the key either, since HMAC is one-way. It only allows a wrong password to be refused without reading the data.
 
 ---
 
@@ -324,7 +329,7 @@ The header is not part of the tag, but it cannot be modified without being detec
 
 ```
 password ─────┐
-              ├──►  PBKDF2-HMAC-SHA256 (iterations from the header, 600,000 when encrypting)  ──►  key K (32 bytes)
+              ├──►  PBKDF2-HMAC-SHA256 (iterations from the header, 600,000 by default)  ──►  key K (32 bytes)
 salt (16 B) ──┘
 
 Fingerprint = HMAC-SHA256(K, "Say thx to Tetras")     compared with the header's, before reading the data
@@ -362,7 +367,7 @@ Tag       = S ⊕ AES-256(K, nonce ‖ 00 00 00 01)
 | Format version | 8 (first byte of the header) | `#define VERSION` |
 | Fingerprint message | `"Say thx to Tetras"` (17 ASCII bytes, without the `'\0'`) | `#define VERIF_MESSAGE` |
 | Fingerprint size | 32 bytes (HMAC-SHA256) | `AES_GCM_*` |
-| PBKDF2 iterations when encrypting | 600,000, written to the header | `#define PBKDF2_TOURS` |
+| PBKDF2 iterations when encrypting | `PBKDF2Tours` parameter, 600,000 by default, written to the header | `#define PBKDF2_DEFAULT_TOURS` |
 | PBKDF2 iterations when decrypting | the value read from the header (1 to 4,294,967,295) | `AES_GCM_Decrypt*` |
 | Salt size | 16 bytes | `AES_GCM_*` |
 | Nonce size | 12 bytes (96 bits) | `AES_GCM_*` |

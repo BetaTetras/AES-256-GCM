@@ -58,9 +58,9 @@ static const uint8_t RCON[11] = {
 
 // SHA-256
 #define HASH_CONST {0x6a09e667,0xbb67ae85 ,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19}
-#define PBKDF2_TOURS 600000
+#define PBKDF2_DEFAULT_TOURS 600000
 
-#define VERSION 8
+#define VERSION_AES 8
 
 /* GCM : taille maximale d'un message (NIST SP 800-38D), 68 719 476 704 octets (~64 Go).
  * Le compteur de ConterBlockGenerator ne fait que 4 octets (0 à 4 294 967 295) :
@@ -127,10 +127,10 @@ void gf128_multiply(uint8_t res[16],const uint8_t a[16],const uint8_t b[16]);
 uint64_t uint8TOuint64(const uint8_t octets[8]);
 void uint64TOuint8(uint8_t octets[8],const uint64_t nombre);
 
-int AES_GCM_Encrypt(uint8_t** dest,size_t* size_dest,uint8_t* src,size_t size_src,char* password);
+int AES_GCM_Encrypt(uint8_t** dest,size_t* size_dest,uint8_t* src,size_t size_src,char* password,int PBKDF2Tours);
 int AES_GCM_Decrypt(uint8_t** dest,size_t* size_dest,uint8_t* src,size_t size_src,char* password);
 
-int AES_GCM_Encrypt_File(char* path,char* password);
+int AES_GCM_Encrypt_File(char* path,char* password,int PBKDF2Tours);
 int AES_GCM_Decrypt_File(char* path,char* password);
 
 void uint8_tToZero(uint8_t* p_uint8_t,size_t size);
@@ -500,7 +500,11 @@ void uint64TOuint8(uint8_t octets[8],const uint64_t nombre){
     }
 }
 
-int AES_GCM_Encrypt_File(char* path,char* password){
+int AES_GCM_Encrypt_File(char* path,char* password,int PBKDF2Tours){
+    // DEFINITION DU NOMBRE DE TOUR (0 ou négatif : valeur par défaut)
+    if(PBKDF2Tours <= 0){
+        PBKDF2Tours = PBKDF2_DEFAULT_TOURS;
+    }
     // GENERATION DE LA NONCE ET DU SEL
     uint8_t nonce[12];
     uint8_t salt[16];
@@ -537,7 +541,7 @@ int AES_GCM_Encrypt_File(char* path,char* password){
     /* On garde le code de PBKDF2 (AES_ERR_MEMOIRE ou AES_ERR_PARAM) et on le
      * renvoie tel quel : l'appelant sait ce qui a raté, au lieu d'un code général.
      * != AES_OK et pas == 1 : sinon un code 4 passerait sans être vu. */
-    int code = PBKDF2(key,password,size_password,salt,16,PBKDF2_TOURS);
+    int code = PBKDF2(key,password,size_password,salt,16,PBKDF2Tours);
     if(code != AES_OK){
         uint8_tToZero(key, 32);
         uint8_tToZero((uint8_t*)GenratedKey, sizeof(GenratedKey));
@@ -643,7 +647,7 @@ int AES_GCM_Encrypt_File(char* path,char* password){
 
 
     // Ecriture de la version
-    uint8_t p_version = (uint8_t) VERSION;
+    uint8_t p_version = (uint8_t) VERSION_AES;
     if(fwrite(&p_version, 1, 1, file_out) != 1){
         fclose(file_out);
         fclose(file_in);
@@ -655,10 +659,10 @@ int AES_GCM_Encrypt_File(char* path,char* password){
     }
     // Ecriture du nombre de tour 
     uint8_t nbrDeTour[4];
-    nbrDeTour[0] = ((uint32_t) PBKDF2_TOURS >> 24) & 0xff;
-    nbrDeTour[1] = ((uint32_t) PBKDF2_TOURS >> 16) & 0xff;
-    nbrDeTour[2] = ((uint32_t) PBKDF2_TOURS >> 8) & 0xff;
-    nbrDeTour[3] = ((uint32_t) PBKDF2_TOURS >> 0) & 0xff;
+    nbrDeTour[0] = ((uint32_t) PBKDF2Tours >> 24) & 0xff;
+    nbrDeTour[1] = ((uint32_t) PBKDF2Tours >> 16) & 0xff;
+    nbrDeTour[2] = ((uint32_t) PBKDF2Tours >> 8) & 0xff;
+    nbrDeTour[3] = ((uint32_t) PBKDF2Tours >> 0) & 0xff;
     if(fwrite(nbrDeTour, 1, 4, file_out) != 4){
         fclose(file_out);
         fclose(file_in);
@@ -913,13 +917,13 @@ int AES_GCM_Decrypt_File(char* path,char* password){
      * renverrait AES_ERR_VERSION ou AES_ERR_AUTH, c'est-à-dire un code faux.
      */
 
-    // RECUPERATION DE LA VERSION
+    // RECUPERATION DE LA VERSION_AES
     uint8_t version;
     if(fread(&version,sizeof(uint8_t),1, fileInfo) != 1){
         fclose(fileInfo);
         return AES_ERR_LECTURE;
     }
-    if(version != VERSION){
+    if(version != VERSION_AES){
         fclose(fileInfo);
         return AES_ERR_VERSION;
     }
@@ -1296,7 +1300,7 @@ int AES_GCM_Decrypt_File(char* path,char* password){
     return AES_OK;
 }
 
-int AES_GCM_Encrypt(uint8_t** dest,size_t* size_dest,uint8_t* src,size_t size_src,char* password){
+int AES_GCM_Encrypt(uint8_t** dest,size_t* size_dest,uint8_t* src,size_t size_src,char* password,int PBKDF2Tours){
     if(src == NULL || password == NULL){
         return AES_ERR_PARAM;
     }
@@ -1307,6 +1311,11 @@ int AES_GCM_Encrypt(uint8_t** dest,size_t* size_dest,uint8_t* src,size_t size_sr
     // Trop gros : le compteur repartirait à 0 (voir GCM_TAILLE_MAX)
     if((uint64_t)size_src > GCM_TAILLE_MAX){
         return AES_ERR_TAILLE;
+    }
+
+    // DEFINITION DU NOMBRE DE TOUR (0 ou négatif : valeur par défaut)
+    if(PBKDF2Tours <= 0){
+        PBKDF2Tours = PBKDF2_DEFAULT_TOURS;
     }
 
     // GENERATION DE LA NONCE ET DU SEL
@@ -1342,7 +1351,7 @@ int AES_GCM_Encrypt(uint8_t** dest,size_t* size_dest,uint8_t* src,size_t size_sr
     word GenratedKey[60];
     size_t size_password = strlen(password);
     // Code de PBKDF2 renvoyé tel quel (explication dans AES_GCM_Encrypt_File)
-    int code = PBKDF2(key,password,size_password,salt,16,PBKDF2_TOURS);
+    int code = PBKDF2(key,password,size_password,salt,16,PBKDF2Tours);
     if(code != AES_OK){
         uint8_tToZero(key, 32);
         uint8_tToZero((uint8_t*)GenratedKey, sizeof(GenratedKey));
@@ -1373,14 +1382,14 @@ int AES_GCM_Encrypt(uint8_t** dest,size_t* size_dest,uint8_t* src,size_t size_sr
     size_t index_write = 0;
 
     // Ecriture de la version
-    (*dest)[index_write] = (uint8_t) VERSION;
+    (*dest)[index_write] = (uint8_t) VERSION_AES;
     index_write++;
     // Ecriture du nombre de tour 
     uint8_t nbrDeTour[4];
-    nbrDeTour[0] = ((uint32_t) PBKDF2_TOURS >> 24) & 0xff;
-    nbrDeTour[1] = ((uint32_t) PBKDF2_TOURS >> 16) & 0xff;
-    nbrDeTour[2] = ((uint32_t) PBKDF2_TOURS >> 8) & 0xff;
-    nbrDeTour[3] = ((uint32_t) PBKDF2_TOURS >> 0) & 0xff;
+    nbrDeTour[0] = ((uint32_t) PBKDF2Tours >> 24) & 0xff;
+    nbrDeTour[1] = ((uint32_t) PBKDF2Tours >> 16) & 0xff;
+    nbrDeTour[2] = ((uint32_t) PBKDF2Tours >> 8) & 0xff;
+    nbrDeTour[3] = ((uint32_t) PBKDF2Tours >> 0) & 0xff;
     for(size_t i = 0;i<4;i++){
         (*dest)[index_write] = nbrDeTour[i];
         index_write++;
@@ -1533,9 +1542,9 @@ int AES_GCM_Decrypt(uint8_t** dest,size_t* size_dest,uint8_t* src,size_t size_sr
     size_t index_read = 0;
     size_t index_write = 0;
 
-    // RECUPERATION DE LA VERSION
+    // RECUPERATION DE LA VERSION_AES
     int version = (uint8_t)src[index_read];
-    if(version != VERSION){
+    if(version != VERSION_AES){
         return AES_ERR_VERSION;
     }
     index_read++;

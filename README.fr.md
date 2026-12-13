@@ -40,7 +40,7 @@ Un appel suffit pour chiffrer un fichier en place, ou un tampon en mémoire, ave
 
 - **AES-256** conforme à FIPS-197 (14 rondes, expansion de clé en 60 mots).
 - **Chiffrement authentifié AES-256-GCM** conforme à NIST SP 800-38D : chiffrement en mode compteur (CTR) et tag d'authentification de 16 octets. Les données chiffrées sont lisibles par toute autre implémentation GCM (voir [Compatibilité](#compatibilité)).
-- **Dérivation de clé PBKDF2-HMAC-SHA256** avec **600 000 itérations** (recommandation OWASP) : la clé de 32 octets est dérivée du mot de passe et d'un sel aléatoire. Le nombre d'itérations est **enregistré dans le fichier** : il pourra être augmenté dans une version future sans rendre illisibles les fichiers existants.
+- **Dérivation de clé PBKDF2-HMAC-SHA256** avec **600 000 itérations** par défaut (recommandation OWASP), réglables à l'appel : la clé de 32 octets est dérivée du mot de passe et d'un sel aléatoire. Le nombre d'itérations est **enregistré dans le fichier** : le changer ne rend pas illisibles les fichiers existants.
 - **Mauvais mot de passe reconnu** : une empreinte de la clé (HMAC-SHA256) rangée dans l'en-tête distingue un mauvais mot de passe (code `14`) de données modifiées (code `2`). Le mauvais mot de passe est refusé juste après PBKDF2, sans lire les données : ≈ 1,4 s, quelle que soit la taille du fichier.
 - **Sel et nonce aléatoires** tirés du générateur aléatoire du système (`/dev/urandom`, ou `BCryptGenRandom` sous Windows) à chaque chiffrement : chiffrer deux fois les mêmes données avec le même mot de passe donne deux résultats différents.
 - **Chiffrement de fichiers ou en mémoire** : `AES_GCM_Encrypt` / `AES_GCM_Decrypt` travaillent sur un tampon, sans rien écrire sur le disque, et produisent exactement le même format qu'un fichier chiffré.
@@ -82,14 +82,17 @@ Le code tient dans un seul fichier source, `AES.c`. L'en-tête `AES.h` contient 
 #define AES_ERR_REMPLACEMENT 13   /* rename/MoveFileExA a échoué */
 #define AES_ERR_MDP          14   /* mauvais mot de passe (ou sel, tours ou empreinte modifiés dans l'en-tête) */
 
-/* Chiffrement de fichiers (API principale) */
-int AES_GCM_Encrypt_File(char* path, char* password);
+/* Chiffrement de fichiers (API principale)
+ * PBKDF2Tours : nombre d'itérations de PBKDF2. 0 ou négatif = valeur par défaut (600 000).
+ * Il est écrit dans l'en-tête : Decrypt le relit, pas besoin de le redonner. */
+int AES_GCM_Encrypt_File(char* path, char* password, int PBKDF2Tours);
 int AES_GCM_Decrypt_File(char* path, char* password);
 
 /* Chiffrement en mémoire (même format que les fichiers chiffrés)
  * *dest doit valoir NULL : la fonction l'alloue, l'appelant le libère avec free.
- * Decrypt ajoute un '\0' après le texte (non compté dans *size_dest). */
-int AES_GCM_Encrypt(uint8_t** dest, size_t* size_dest, uint8_t* src, size_t size_src, char* password);
+ * Decrypt ajoute un '\0' après le texte (non compté dans *size_dest).
+ * PBKDF2Tours : comme pour AES_GCM_Encrypt_File. */
+int AES_GCM_Encrypt(uint8_t** dest, size_t* size_dest, uint8_t* src, size_t size_src, char* password, int PBKDF2Tours);
 int AES_GCM_Decrypt(uint8_t** dest, size_t* size_dest, uint8_t* src, size_t size_src, char* password);
 
 /* Primitives */
@@ -118,7 +121,7 @@ int main(int argc, char *argv[]) {
 
     int r;
     if (strcmp(argv[1], "chiffrer") == 0) {
-        r = AES_GCM_Encrypt_File(argv[2], argv[3]);
+        r = AES_GCM_Encrypt_File(argv[2], argv[3], 0);   /* 0 = 600 000 itérations (défaut) */
     } else {
         r = AES_GCM_Decrypt_File(argv[2], argv[3]);
     }
@@ -168,7 +171,7 @@ Les différences entre systèmes sont isolées dans des blocs `#ifdef _WIN32` de
 ### Chiffrement de fichiers (API principale)
 
 ```c
-int AES_GCM_Encrypt_File(char* path, char* password);
+int AES_GCM_Encrypt_File(char* path, char* password, int PBKDF2Tours);
 int AES_GCM_Decrypt_File(char* path, char* password);
 ```
 
@@ -176,6 +179,7 @@ int AES_GCM_Decrypt_File(char* path, char* password);
 |------------|-------------|
 | `path`     | Chemin du fichier. Il est **remplacé** par sa version chiffrée (ou déchiffrée). |
 | `password` | Mot de passe, chaîne C terminée par `\0`. |
+| `PBKDF2Tours` | Chiffrement seulement : nombre d'itérations PBKDF2. `0` ou un nombre négatif donne la valeur par défaut, 600 000. Une valeur plus petite est plus rapide, mais rend le mot de passe plus facile à deviner. Le déchiffrement lit ce nombre dans l'en-tête. |
 
 Retour : `0` en cas de succès, sinon un code d'erreur (voir [Codes de retour](#codes-de-retour)). En cas d'erreur, le fichier d'origine est intact et aucun `.tmp` ne reste.
 
@@ -184,7 +188,7 @@ Le déchiffrement se fait en deux passes : la première calcule et vérifie le t
 ### Chiffrement en mémoire
 
 ```c
-int AES_GCM_Encrypt(uint8_t** dest, size_t* size_dest, uint8_t* src, size_t size_src, char* password);
+int AES_GCM_Encrypt(uint8_t** dest, size_t* size_dest, uint8_t* src, size_t size_src, char* password, int PBKDF2Tours);
 int AES_GCM_Decrypt(uint8_t** dest, size_t* size_dest, uint8_t* src, size_t size_src, char* password);
 ```
 
@@ -194,6 +198,7 @@ int AES_GCM_Decrypt(uint8_t** dest, size_t* size_dest, uint8_t* src, size_t size
 | `size_dest` | Reçoit la taille du résultat : `size_src + 81` pour `AES_GCM_Encrypt`, `size_src - 81` pour `AES_GCM_Decrypt`. |
 | `src`, `size_src` | Données d'entrée : le texte clair (`AES_GCM_Encrypt`) ou les données chiffrées (`AES_GCM_Decrypt`). |
 | `password` | Mot de passe, chaîne C terminée par `\0`. |
+| `PBKDF2Tours` | Chiffrement seulement : nombre d'itérations PBKDF2. `0` ou un nombre négatif donne la valeur par défaut, 600 000. Une valeur plus petite est plus rapide, mais rend le mot de passe plus facile à deviner. Le déchiffrement lit ce nombre dans l'en-tête. |
 
 Retour : `0` en cas de succès, sinon un code d'erreur (voir [Codes de retour](#codes-de-retour)). En cas d'erreur, `*dest` reste `NULL`.
 
@@ -206,7 +211,7 @@ const char* json = "{\"site\":\"exemple\",\"mdp\":\"secret\"}";
 uint8_t* chiffre = NULL;  size_t taille_chiffre = 0;
 uint8_t* clair   = NULL;  size_t taille_clair   = 0;
 
-if (AES_GCM_Encrypt(&chiffre, &taille_chiffre, (uint8_t*)json, strlen(json), "mon mot de passe") != 0) {
+if (AES_GCM_Encrypt(&chiffre, &taille_chiffre, (uint8_t*)json, strlen(json), "mon mot de passe", 0) != 0) {
     puts("Erreur de chiffrement");
     return 1;
 }
@@ -310,11 +315,11 @@ Le format est le même pour un fichier et pour un tampon en mémoire. Pour des d
 | `65` – `64+N`     | N  | Texte chiffré (même taille que l'original) |
 | `65+N` – `80+N`   | 16 | Tag d'authentification |
 
-Le chiffrement écrit la valeur de `PBKDF2_TOURS` ; le déchiffrement utilise le nombre d'itérations lu dans le fichier. Augmenter `PBKDF2_TOURS` dans une version future ne rendra donc pas illisibles les fichiers déjà chiffrés.
+Le chiffrement écrit le nombre d'itérations reçu dans `PBKDF2Tours`, ou `PBKDF2_DEFAULT_TOURS` (600 000) si ce paramètre vaut `0` ou est négatif ; le déchiffrement utilise le nombre lu dans le fichier. Changer cette valeur ne rend donc pas illisibles les fichiers déjà chiffrés.
 
 L'en-tête ne fait pas partie du tag, mais il ne peut pas être modifié sans être détecté : une autre version est refusée (code `3`) ; un autre nombre d'itérations ou un autre sel donnent une autre clé, donc une autre empreinte (code `14`), comme une empreinte modifiée ; une autre nonce change le masque du tag (code `2`).
 
-**L'empreinte n'aide pas à deviner le mot de passe.** Pour tester un mot de passe, il faut toujours passer par PBKDF2 et ses 600 000 itérations, exactement comme avec le tag. Elle ne révèle rien non plus de la clé, puisque HMAC est à sens unique. Elle permet seulement de refuser un mauvais mot de passe sans lire les données.
+**L'empreinte n'aide pas à deviner le mot de passe.** Pour tester un mot de passe, il faut toujours passer par PBKDF2 et toutes ses itérations, exactement comme avec le tag. Elle ne révèle rien non plus de la clé, puisque HMAC est à sens unique. Elle permet seulement de refuser un mauvais mot de passe sans lire les données.
 
 ---
 
@@ -322,7 +327,7 @@ L'en-tête ne fait pas partie du tag, mais il ne peut pas être modifié sans ê
 
 ```
 mot de passe ──┐
-               ├──►  PBKDF2-HMAC-SHA256 (itérations de l'en-tête, 600 000 au chiffrement)  ──►  clé K (32 octets)
+               ├──►  PBKDF2-HMAC-SHA256 (itérations de l'en-tête, 600 000 par défaut)  ──►  clé K (32 octets)
 sel (16 o) ────┘
 
 Empreinte = HMAC-SHA256(K, "Say thx to Tetras")       comparée à celle de l'en-tête, avant de lire les données
@@ -360,7 +365,7 @@ Tag       = S ⊕ AES-256(K, nonce ‖ 00 00 00 01)
 | Version du format | 8 (premier octet de l'en-tête) | `#define VERSION` |
 | Message de l'empreinte | `"Say thx to Tetras"` (17 octets ASCII, sans le `'\0'`) | `#define VERIF_MESSAGE` |
 | Taille de l'empreinte | 32 octets (HMAC-SHA256) | `AES_GCM_*` |
-| Itérations PBKDF2 au chiffrement | 600 000, écrit dans l'en-tête | `#define PBKDF2_TOURS` |
+| Itérations PBKDF2 au chiffrement | paramètre `PBKDF2Tours`, 600 000 par défaut, écrit dans l'en-tête | `#define PBKDF2_DEFAULT_TOURS` |
 | Itérations PBKDF2 au déchiffrement | la valeur lue dans l'en-tête (1 à 4 294 967 295) | `AES_GCM_Decrypt*` |
 | Taille du sel | 16 octets | `AES_GCM_*` |
 | Taille de la nonce | 12 octets (96 bits) | `AES_GCM_*` |

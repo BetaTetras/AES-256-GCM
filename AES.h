@@ -22,14 +22,17 @@
 #define AES_ERR_REMPLACEMENT 13   /* rename/MoveFileExA a échoué */
 #define AES_ERR_MDP          14   /* mauvais mot de passe (ou sel, tours ou empreinte modifiés dans l'en-tête) */
 
-/* Chiffrement de fichiers (API principale) */
-int AES_GCM_Encrypt_File(char* path, char* password);
-int AES_GCM_Decrypt_File(char* path, char* password);
+/* Chiffrement de fichiers (API principale)
+ * PBKDF2Tours : nombre d'itérations de PBKDF2. 0 ou négatif = valeur par défaut (600 000).
+ * Il est écrit dans l'en-tête : Decrypt le relit, pas besoin de le redonner. */
+int AES_GCM_Encrypt_File(char* path,char* password,int PBKDF2Tours);
+int AES_GCM_Decrypt_File(char* path,char* password);
 
 /* Chiffrement en mémoire (même format que les fichiers chiffrés)
  * *dest doit valoir NULL : la fonction l'alloue, l'appelant le libère avec free.
- * Decrypt ajoute un '\0' après le texte (non compté dans *size_dest). */
-int AES_GCM_Encrypt(uint8_t** dest, size_t* size_dest, uint8_t* src, size_t size_src, char* password);
+ * Decrypt ajoute un '\0' après le texte (non compté dans *size_dest).
+ * PBKDF2Tours : comme pour AES_GCM_Encrypt_File. */
+int AES_GCM_Encrypt(uint8_t** dest,size_t* size_dest,uint8_t* src,size_t size_src,char* password,int PBKDF2Tours);
 int AES_GCM_Decrypt(uint8_t** dest, size_t* size_dest, uint8_t* src, size_t size_src, char* password);
 
 /* Primitives */
