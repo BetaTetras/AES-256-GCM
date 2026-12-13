@@ -60,6 +60,7 @@ The code fits in a single source file, `AES.c`. The header `AES.h` contains the 
 ```c
 #ifndef AES_H
 #define AES_H
+#define VERSION_AES 8
 
 #include <stdint.h>
 #include <stddef.h>
@@ -364,7 +365,7 @@ Tag       = S ⊕ AES-256(K, nonce ‖ 00 00 00 01)
 
 | Parameter | Value | Where |
 |-----------|-------|-------|
-| Format version | 8 (first byte of the header) | `#define VERSION` |
+| Format version | 8 (first byte of the header) | `#define VERSION_AES` |
 | Fingerprint message | `"Say thx to Tetras"` (17 ASCII bytes, without the `'\0'`) | `#define VERIF_MESSAGE` |
 | Fingerprint size | 32 bytes (HMAC-SHA256) | `AES_GCM_*` |
 | PBKDF2 iterations when encrypting | `PBKDF2Tours` parameter, 600,000 by default, written to the header | `#define PBKDF2_DEFAULT_TOURS` |

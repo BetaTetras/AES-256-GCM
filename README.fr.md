@@ -60,6 +60,7 @@ Le code tient dans un seul fichier source, `AES.c`. L'en-tête `AES.h` contient 
 ```c
 #ifndef AES_H
 #define AES_H
+#define VERSION_AES 8
 
 #include <stdint.h>
 #include <stddef.h>
@@ -362,7 +363,7 @@ Tag       = S ⊕ AES-256(K, nonce ‖ 00 00 00 01)
 
 | Paramètre | Valeur | Où |
 |-----------|--------|----|
-| Version du format | 8 (premier octet de l'en-tête) | `#define VERSION` |
+| Version du format | 8 (premier octet de l'en-tête) | `#define VERSION_AES` |
 | Message de l'empreinte | `"Say thx to Tetras"` (17 octets ASCII, sans le `'\0'`) | `#define VERIF_MESSAGE` |
 | Taille de l'empreinte | 32 octets (HMAC-SHA256) | `AES_GCM_*` |
 | Itérations PBKDF2 au chiffrement | paramètre `PBKDF2Tours`, 600 000 par défaut, écrit dans l'en-tête | `#define PBKDF2_DEFAULT_TOURS` |

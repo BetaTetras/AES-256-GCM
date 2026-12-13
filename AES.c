@@ -60,7 +60,6 @@ static const uint8_t RCON[11] = {
 #define HASH_CONST {0x6a09e667,0xbb67ae85 ,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19}
 #define PBKDF2_DEFAULT_TOURS 600000
 
-#define VERSION_AES 8
 
 /* GCM : taille maximale d'un message (NIST SP 800-38D), 68 719 476 704 octets (~64 Go).
  * Le compteur de ConterBlockGenerator ne fait que 4 octets (0 à 4 294 967 295) :
